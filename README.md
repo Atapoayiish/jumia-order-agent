@@ -8,16 +8,15 @@ A customer asks about an order in plain English. The agent checks the real order
 - Agent orchestrator loop: Think -> Call Tool -> Think again
 - Tool calling: order status, reschedule, policy search
 - MCP: tools decoupled into separate MCP server, agent discovers tools at runtime
+- Real database: orders in SQLite, reschedule survives restart. RDS Postgres in Phase 4
+- Real memory: chat in SQLite, agent remembers context after restart. DynamoDB in Phase 4
 - RAG-ready: policy search is a tool today, Bedrock Knowledge Base in Phase 3
-- Memory: conversation history, DynamoDB in Phase 2 Step 3
 - Guardrails + production deploy: API Gateway + Lambda + Secrets Manager in Phase 4
 
 ## Project phases
 - Phase 1 - DONE: Agent orchestrator + 3 tools + Gemini Free, tested in terminal
-- Phase 2 Step 1 - DONE: MCP Server - tools moved to app/mcp_server/server.py, agent is MCP client
-- Phase 2 Step 2 - Next: Real database - SQLite locally, RDS in Phase 4
-- Phase 2 Step 3: Real memory - survives restart, DynamoDB in Phase 4
-- Phase 3: RAG with Bedrock Knowledge Bases + S3 policy docs
+- Phase 2 - DONE: MCP Server + real database (SQLite) + real memory (SQLite)
+- Phase 3 - Next: RAG with Bedrock Knowledge Bases + S3 policy docs
 - Phase 4: Production deploy - API Gateway, Lambda, frontend/index.html, Guardrails
 - Phase 5: Evals + cost + security review
 - Phase 6: PDF + final cleanup
@@ -33,16 +32,17 @@ A customer asks about an order in plain English. The agent checks the real order
 jumia-order-agent/
 ├── app/
 │   ├── agent/
-│   │   ├── agent.py (MCP client, orchestrator, no tools)
+│   │   ├── agent.py (MCP client, orchestrator, persistent memory)
 │   │   ├── requirements.txt
 │   │   ├── .env (you create this, never commit it)
 │   │   └── .env.example
 │   └── mcp_server/
-│       ├── server.py (MCP server, owns 3 tools)
+│       ├── server.py (MCP server, owns 3 tools, SQLite orders)
 │       └── README_PHASE2.md
 ├── .gitignore
 └── README.md
 ```
+Local files created on first run, not committed: `app/mcp_server/jumia.db`, `app/agent/memory.db`
 
 ### 3. Get a free Gemini key
 1. Go to https://aistudio.google.com
@@ -68,28 +68,44 @@ From project root:
 ```
 python app/agent/agent.py
 ```
-Expect first line: `Connected via MCP. Tools found: ['get_order_status', 'reschedule_delivery', 'search_delivery_policy']`
+Expect first lines:
+```
+Connected via MCP. Tools found: ['get_order_status', 'reschedule_delivery', 'search_delivery_policy']
+Memory loaded: 0 messages from previous chats.
+```
 
 ### 7. Test - type these in terminal
 ```
+forget
 Where is my order JM-88210?
 Change delivery for JM-88210 to tomorrow
 What is return policy for phones?
+exit
 ```
-Type `exit` to stop.
+Then run again and test memory + database persistence:
+```
+python app/agent/agent.py
+Where is my order JM-88210?
+Change it to Friday
+exit
+```
+Type `forget` to clear memory. Type `exit` to stop.
 
 ### Expected results
 - Test 1: Agent calls `get_order_status` via MCP and answers: Out for delivery, Rider Kwame
 - Test 2: Agent checks order + policy via MCP, then calls `reschedule_delivery` and confirms move to tomorrow
 - Test 3: Agent calls `search_delivery_policy` via MCP and answers: 7 days, sealed, with receipt
+- Test 4, after restart: Order still shows tomorrow, because SQLite database remembered
+- Test 5, after restart: Agent understands "Change it to Friday" means JM-88210, because SQLite memory remembered chat
 
 ## How it works
 - `agent.py` is the backend orchestrator and MCP client. No frontend yet, frontend in Phase 4.
-- `server.py` is the MCP server. It owns the 3 tools and fake order data in Phase 2 Step 1.
+- `server.py` is the MCP server. It owns the 3 tools and SQLite order database.
 - Brain: `gemini-3.5-flash-lite` via `ChatGoogleGenerativeAI`, temperature 0. Lite model chosen for higher free quota during development. Bedrock in production.
 - Loop: LangGraph `create_agent` - LLM decides which tool to call, runs it via MCP, then answers
 - Rule: Tool returns facts. LLM chooses wording. LLM never invents facts.
-- Memory: in-memory `history` list for now, persistent memory in Phase 2 Step 3
+- Database: SQLite `jumia.db` in `app/mcp_server/`, seeded with JM-88210 and JM-88211 on first run
+- Memory: SQLite `memory.db` in `app/agent/`, last 20 messages loaded on start, session `demo-user`
 - Error handling: quota/model errors are caught and shown as friendly message, agent does not crash
 
 ## Troubleshooting
@@ -98,3 +114,5 @@ Type `exit` to stop.
 - `404 model not available` - Gemini retired that model name. Error message tells you the new name. Current working model is `gemini-3.5-flash-lite`.
 - `langchain-mcp-adapters` conflict - Use `langchain-mcp-adapters>=0.2.0` with LangChain 1.0. Older 0.1.x conflicts with `langchain-core>=1.0`.
 - Agent prints `[{type: text...}]` - fixed by `_clean_reply()` in `agent.py`.
+- Order date did not reset - That is correct, database persists. Delete `app/mcp_server/jumia.db` to reset seed data, or type a new reschedule date.
+- Agent remembers old chat - Type `forget` in terminal to clear memory.
