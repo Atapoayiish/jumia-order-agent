@@ -1,0 +1,7 @@
+Delivery can be rescheduled if order is not yet delivered and request is made before 2pm on delivery day. Delivered orders cannot be rescheduled.
+
+If customer is not available, rider will attempt delivery twice. After second failed attempt, order returns to warehouse and customer must pay redelivery fee.
+
+Express delivery in Accra arrives same day if ordered before 11am. Standard delivery in Accra takes 1 to 3 business days. Outside Accra takes 3 to 7 business days.
+
+Large items like fridges and TVs are delivered to ground floor only. Customer must arrange help to carry upstairs.
