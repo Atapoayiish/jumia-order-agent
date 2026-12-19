@@ -4,3 +4,8 @@ __pycache__/
 .venv/
 venv/
 *.db
+.terraform/
+*.tfstate
+*.tfstate.backup
+titan-test.json
+titan-out.json
