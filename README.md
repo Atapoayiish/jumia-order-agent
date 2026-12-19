@@ -10,14 +10,14 @@ A customer asks about an order in plain English. The agent checks the real order
 - MCP: tools decoupled into separate MCP server, agent discovers tools at runtime
 - Real database: orders in SQLite, reschedule survives restart. RDS Postgres in Phase 4
 - Real memory: chat in SQLite, agent remembers context after restart. DynamoDB in Phase 4
-- RAG-ready: policy search is a tool today, Bedrock Knowledge Base in Phase 3
+- RAG: policy docs in docs/policies, local Gemini embeddings retrieval proven, Bedrock Knowledge Base Terraform applied with S3 Vectors
 - Guardrails + production deploy: API Gateway + Lambda + Secrets Manager in Phase 4
 
 ## Project phases
 - Phase 1 - DONE: Agent orchestrator + 3 tools + Gemini Free, tested in terminal
 - Phase 2 - DONE: MCP Server + real database (SQLite) + real memory (SQLite)
-- Phase 3 - Next: RAG with Bedrock Knowledge Bases + S3 policy docs
-- Phase 4: Production deploy - API Gateway, Lambda, frontend/index.html, Guardrails
+- Phase 3 - DONE (local) / Bedrock pending AWS account hold: Local RAG proven, Bedrock Knowledge Base + S3 Vectors Terraform applied, ingestion blocked by AWS Bedrock Runtime account restriction, support case submitted
+- Phase 4 - Next: Production deploy - API Gateway, Lambda, frontend/index.html, Guardrails
 - Phase 5: Evals + cost + security review
 - Phase 6: PDF + final cleanup
 
@@ -39,6 +39,11 @@ jumia-order-agent/
 │   └── mcp_server/
 │       ├── server.py (MCP server, owns 3 tools, SQLite orders)
 │       └── README_PHASE2.md
+├── infra/
+│   └── bedrock-rag/
+│       └── main.tf (S3, S3 Vectors, IAM, Bedrock Knowledge Base)
+├── docs/
+│   └── policies/ (delivery.txt, returns.txt, warranty.txt)
 ├── .gitignore
 └── README.md
 ```
@@ -80,6 +85,8 @@ forget
 Where is my order JM-88210?
 Change delivery for JM-88210 to tomorrow
 What is return policy for phones?
+Can I return opened earbuds after 10 days?
+I live on 3rd floor, will rider carry my fridge upstairs?
 exit
 ```
 Then run again and test memory + database persistence:
@@ -94,7 +101,9 @@ Type `forget` to clear memory. Type `exit` to stop.
 ### Expected results
 - Test 1: Agent calls `get_order_status` via MCP and answers: Out for delivery, Rider Kwame
 - Test 2: Agent checks order + policy via MCP, then calls `reschedule_delivery` and confirms move to tomorrow
-- Test 3: Agent calls `search_delivery_policy` via MCP and answers: 7 days, sealed, with receipt
+- Test 3: Agent calls `search_delivery_policy` via MCP RAG and answers from docs: 7 days, sealed, with receipt
+- Test 3b: Opened earbuds cannot be returned once unsealed for hygiene, warranty repair instead
+- Test 3c: Fridge delivered to ground floor only, customer arranges help upstairs
 - Test 4, after restart: Order still shows tomorrow, because SQLite database remembered
 - Test 5, after restart: Agent understands "Change it to Friday" means JM-88210, because SQLite memory remembered chat
 
@@ -106,6 +115,8 @@ Type `forget` to clear memory. Type `exit` to stop.
 - Rule: Tool returns facts. LLM chooses wording. LLM never invents facts.
 - Database: SQLite `jumia.db` in `app/mcp_server/`, seeded with JM-88210 and JM-88211 on first run
 - Memory: SQLite `memory.db` in `app/agent/`, last 20 messages loaded on start, session `demo-user`
+- RAG local: docs/policies chunked by paragraph, Gemini text-embedding-004 embeddings, cosine similarity top 3, LLM answers only from retrieved chunks
+- RAG Bedrock: infra/bedrock-rag/main.tf creates S3 policy bucket, S3 Vectors index (1024 dim, cosine), IAM role, Bedrock Knowledge Base with Titan Embed Text V2. Apply succeeded with 10 resources. Ingestion currently blocked by AWS account-level Bedrock Runtime restriction (Operation not allowed) despite AdministratorAccess, support case submitted. Fallback is S3 Vectors + Gemini embeddings, no OpenSearch hourly cost.
 - Error handling: quota/model errors are caught and shown as friendly message, agent does not crash
 
 ## Troubleshooting
