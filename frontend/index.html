@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jumia Order Agent</title>
+<style>
+body{font-family:Arial,sans-serif;background:#f5f5f5;margin:0}
+.wrap{max-width:760px;margin:24px auto;background:#fff;border-radius:12px;padding:20px}
+h1{color:#f68b1e;margin:0 0 4px}
+#chat{height:420px;overflow:auto;border:1px solid #ddd;border-radius:8px;padding:12px;margin:16px 0}
+.msg{margin:8px 0}.you{text-align:right}.bubble{display:inline-block;padding:10px 12px;border-radius:12px;max-width:80%}
+.you .bubble{background:#f68b1e;color:#fff}.agent .bubble{background:#eee}
+.row{display:flex;gap:8px}input{flex:1;padding:12px;border:1px solid #ccc;border-radius:8px}
+button{background:#f68b1e;color:#fff;border:0;padding:12px 18px;border-radius:8px;cursor:pointer}
+small{color:#666}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>Jumia Order Agent</h1>
+<small>Ask about order JM-88210, reschedule delivery, or return policy.</small>
+<div id="chat"></div>
+<div class="row">
+<input id="input" placeholder="Where is my order JM-88210?" onkeydown="if(event.key==='Enter')send()">
+<button onclick="send()">Send</button>
+</div>
+</div>
+<script>
+const API_URL = "http://127.0.0.1:8000/chat";
+let history = [];
+function add(text, who){
+  const chat=document.getElementById('chat');
+  const div=document.createElement('div'); div.className='msg '+who;
+  div.innerHTML='<span class="bubble"></span>'; div.querySelector('.bubble').textContent=text;
+  chat.appendChild(div); chat.scrollTop=chat.scrollHeight;
+}
+async function send(){
+  const input=document.getElementById('input'); const message=input.value.trim();
+  if(!message) return; input.value=''; add(message,'you');
+  add('Thinking...','agent');
+  try{
+    const res=await fetch(API_URL,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message:message,history:history})});
+    const data=await res.json();
+    document.getElementById('chat').lastChild.remove();
+    add(data.reply,'agent');
+    history.push({role:'user',content:message});
+    history.push({role:'assistant',content:data.reply});
+  }catch(e){
+    document.getElementById('chat').lastChild.remove();
+    add('Cannot reach API. Is uvicorn running on port 8000?','agent');
+  }
+}
+add('Hello, I am Jumia Order Assistant. How can I help?','agent');
+</script>
+</body>
+</html>
