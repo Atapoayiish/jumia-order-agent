@@ -17,7 +17,7 @@ A customer asks about an order in plain English. The agent checks the real order
 - Phase 1 - DONE: Agent orchestrator + 3 tools + Gemini Free, tested in terminal
 - Phase 2 - DONE: MCP Server + real database (SQLite) + real memory (SQLite)
 - Phase 3 - DONE (local) / Bedrock pending AWS account hold: Local RAG proven, Bedrock Knowledge Base + S3 Vectors Terraform applied, ingestion blocked by AWS Bedrock Runtime account restriction, support case submitted
-- Phase 4 - Next: Production deploy - API Gateway, Lambda, frontend/index.html, Guardrails
+- - Phase 4 - IN PROGRESS: Production deploy DONE (S3 frontend + API Gateway + Lambda + DynamoDB + SSM, live eu-west-1), Guardrails next
 - Phase 5: Evals + cost + security review
 - Phase 6: PDF + final cleanup
 
@@ -127,3 +127,93 @@ Type `forget` to clear memory. Type `exit` to stop.
 - Agent prints `[{type: text...}]` - fixed by `_clean_reply()` in `agent.py`.
 - Order date did not reset - That is correct, database persists. Delete `app/mcp_server/jumia.db` to reset seed data, or type a new reschedule date.
 - Agent remembers old chat - Type `forget` in terminal to clear memory.
+## Phase 4 - Production deployment on AWS (eu-west-1)
+
+Phase 4 moves the agent from laptop to AWS. Same agent logic, production services.
+
+```text
+Browser -> S3 static frontend -> API Gateway POST /chat -> Lambda -> Gemini
+                                                              |-> DynamoDB jumia-orders
+                                                              |-> SSM Parameter Store (Gemini key)
+                                                              |-> docs/policies/*.txt (RAG, bundled in zip)
+```
+
+Live demo:
+- Frontend: http://jumia-order-agent-frontend-atapoayiish.s3-website-eu-west-1.amazonaws.com
+- API: https://soi2helaq6.execute-api.eu-west-1.amazonaws.com/chat
+
+### Step 2a - DynamoDB and SSM
+
+Terraform in `infra/production/main.tf` creates:
+- DynamoDB table `jumia-orders`, seeded with JM-88210 (Phone, Kwame, Monday) and JM-88211 (Shoes, Ama, Delivered)
+- DynamoDB table `jumia-memory`
+- SSM parameter `/jumia-order-agent/google-api-key`
+
+The real Gemini key is set in AWS Console under Systems Manager > Parameter Store. It is never committed to GitHub and never written in Terraform. Terraform uses `ignore_changes` so apply does not overwrite the console value.
+
+```powershell
+cd infra/production
+terraform init
+terraform plan
+terraform apply
+aws dynamodb scan --table-name jumia-orders --region eu-west-1 --output table
+```
+
+### Step 2b - Lambda handler and packaging
+
+`app/lambda_handler/handler.py` is the production handler. It uses direct tools, not MCP subprocess, because Lambda is ephemeral and stateless. Orders come from DynamoDB with boto3. The Gemini key is fetched from SSM with decryption and cached in the warm container. Policy documents are bundled in the zip for RAG.
+
+Test locally first:
+```powershell
+python -c "from app.lambda_handler.handler import lambda_handler; print(lambda_handler({'message':'Where is my order JM-88210?','history':[]}, None))"
+```
+
+Package Linux wheels. Do not use plain pip install on Windows, that downloads win_amd64 wheels and Lambda Linux will fail to import binary packages like pydantic-core and cryptography.
+
+```powershell
+New-Item -ItemType Directory -Force build/package
+pip install -r requirements-lambda.txt -t build/package --platform manylinux2014_x86_64 --only-binary=:all: --python-version 3.12 --implementation cp --abi cp312
+New-Item -ItemType Directory -Force build/package/app/lambda_handler
+New-Item -ItemType Directory -Force build/package/docs/policies
+Copy-Item app/lambda_handler/handler.py build/package/app/lambda_handler/handler.py
+Copy-Item app/lambda_handler/__init__.py build/package/app/lambda_handler/__init__.py
+New-Item -ItemType File -Force build/package/app/__init__.py
+Copy-Item docs/policies/*.txt build/package/docs/policies/
+Compress-Archive -Path build/package/* -DestinationPath build/lambda.zip -Force
+```
+
+Zip contents, not the package folder. Result was 30.43 MB, under the 50 MB Lambda direct zip limit. `build/` and `*.zip` are in `.gitignore`.
+
+### Step 2c - Lambda, API Gateway, S3 frontend
+
+Terraform adds IAM role with least privilege for DynamoDB, SSM and CloudWatch Logs, Lambda `jumia-order-agent` python3.12 timeout 60 memory 512, HTTP API Gateway route `POST /chat`, and S3 website bucket for `frontend/index.html`.
+
+Important lesson: direct Lambda zip upload failed with `InvalidSignatureException: Signature expired` because the 30 MB upload took over 12 minutes on a slow connection. Fix used in production: upload `lambda.zip` to a private S3 code bucket first, then Lambda uses `s3_bucket` and `s3_key`.
+
+```powershell
+cd infra/production
+terraform fmt
+terraform validate
+terraform plan
+terraform apply
+```
+
+Update `frontend/index.html` API_URL to the `api_url` output, then re-upload only the frontend:
+```powershell
+terraform apply "-target=aws_s3_object.index_html"
+```
+
+Test API:
+```powershell
+Invoke-RestMethod -Method Post -Uri "https://soi2helaq6.execute-api.eu-west-1.amazonaws.com/chat" -ContentType "application/json" -Body '{"message":"Where is my order JM-88210?","history":[]}'
+```
+
+Expected: order JM-88210 Phone, out for delivery with Kwame, scheduled Monday. Same result in browser from the S3 frontend URL.
+
+### Cost and cleanup
+
+Lambda, API Gateway, DynamoDB on-demand and S3 are pay per use and near zero at demo traffic. To remove production resources:
+```powershell
+cd infra/production
+terraform destroy
+```
