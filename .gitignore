@@ -9,3 +9,5 @@ venv/
 *.tfstate.backup
 titan-test.json
 titan-out.json
+build/
+*.zip
