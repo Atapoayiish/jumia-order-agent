@@ -203,7 +203,7 @@ resource "aws_apigatewayv2_api" "http_api" {
   name          = "jumia-order-agent-api"
   protocol_type = "HTTP"
   cors_configuration {
-    allow_origins = ["*"]
+    allow_origins = ["http://jumia-order-agent-frontend-atapoayiish.s3-website-eu-west-1.amazonaws.com"]
     allow_methods = ["POST", "OPTIONS"]
     allow_headers = ["content-type"]
   }
@@ -226,6 +226,10 @@ resource "aws_apigatewayv2_stage" "default_stage" {
   api_id      = aws_apigatewayv2_api.http_api.id
   name        = "$default"
   auto_deploy = true
+  default_route_settings {
+    throttling_burst_limit = 10
+    throttling_rate_limit  = 5
+  }
 }
 
 resource "aws_lambda_permission" "api_gateway" {

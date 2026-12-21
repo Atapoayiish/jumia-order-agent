@@ -17,7 +17,7 @@ A customer asks about an order in plain English. The agent checks the real order
 - Phase 1 - DONE: Agent orchestrator + 3 tools + Gemini Free, tested in terminal
 - Phase 2 - DONE: MCP Server + real database (SQLite) + real memory (SQLite)
 - Phase 3 - DONE (local) / Bedrock pending AWS account hold: Local RAG proven, Bedrock Knowledge Base + S3 Vectors Terraform applied, ingestion blocked by AWS Bedrock Runtime account restriction, support case submitted
-- - Phase 4 - IN PROGRESS: Production deploy DONE (S3 frontend + API Gateway + Lambda + DynamoDB + SSM, live eu-west-1), Guardrails next
+- - - Phase 4 - DONE: Production deploy live eu-west-1 (S3 frontend + API Gateway + Lambda + DynamoDB + SSM) + Guardrails (validation, CORS, throttling)
 - Phase 5: Evals + cost + security review
 - Phase 6: PDF + final cleanup
 
@@ -216,4 +216,29 @@ Lambda, API Gateway, DynamoDB on-demand and S3 are pay per use and near zero at 
 ```powershell
 cd infra/production
 terraform destroy
+```
+### Step 3 - Guardrails
+
+Guardrails are in two places.
+
+In `app/lambda_handler/handler.py`:
+- Message must be text, not empty, maximum 500 characters
+- Prompt injection phrases blocked before Gemini call, for example ignore previous instructions, system prompt, api key
+- Order ID must match format JM- plus 5 digits
+- Reschedule date must be a weekday name or tomorrow
+- History sanitized to last 10 user or assistant messages
+- Internal errors hidden from customer, invalid JSON returns 400
+
+In Terraform API Gateway:
+- CORS allow_origins tightened from * to only the S3 frontend origin
+- Throttling rate limit 5 requests per second, burst limit 10
+
+Repack after handler change, libraries already in build/package:
+```powershell
+Copy-Item app/lambda_handler/handler.py build/package/app/lambda_handler/handler.py -Force
+Compress-Archive -Path build/package/* -DestinationPath build/lambda.zip -Force
+cd infra/production
+terraform fmt
+terraform plan
+terraform apply
 ```

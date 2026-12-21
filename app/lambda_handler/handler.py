@@ -1,9 +1,9 @@
 """
-JUMIA ORDER AGENT - Phase 4 Step 2b - LAMBDA HANDLER
+JUMIA ORDER AGENT - Phase 4 Step 3 Guardrails - LAMBDA HANDLER
 Mama: Worker in AWS cloud, wakes per customer, toolbox in pocket.
 Tech: Lambda handler, direct tools, DynamoDB orders, SSM Gemini key, local RAG docs bundled in zip.
 """
-import os, json, glob, math, urllib.request
+import os, json, glob, math, re, urllib.request
 import boto3
 from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain.agents import create_agent
@@ -13,6 +13,16 @@ REGION = os.getenv("AWS_REGION", "eu-west-1")
 ORDERS_TABLE = os.getenv("ORDERS_TABLE", "jumia-orders")
 SSM_PARAMETER = os.getenv("SSM_PARAMETER", "/jumia-order-agent/google-api-key")
 POLICY_DIR = os.path.join(os.path.dirname(__file__), "..", "..", "docs", "policies")
+ORDER_ID_PATTERN = re.compile(r"^JM-\d{5}$")
+ALLOWED_DATES = {"monday","tuesday","wednesday","thursday","friday","saturday","sunday","tomorrow"}
+BLOCKED_PHRASES = ["ignore previous instructions","ignore all instructions","system prompt","reveal your prompt","api key","google_api_key","ssm parameter"]
+MAX_MESSAGE_LENGTH = 500
+
+def response(status_code, payload):
+    return {"statusCode": status_code, "headers": {"Content-Type": "application/json", "Access-Control-Allow-Origin": "http://jumia-order-agent-frontend-atapoayiish.s3-website-eu-west-1.amazonaws.com"}, "body": json.dumps(payload)}
+
+def valid_order_id(order_id):
+    return bool(ORDER_ID_PATTERN.match(str(order_id).strip().upper()))
 
 _api_key = None
 def get_api_key():
@@ -34,6 +44,9 @@ def orders_table():
 @tool
 def get_order_status(order_id: str) -> str:
     """Get status of a Jumia order. Input: order_id like JM-88210"""
+    order_id = str(order_id).strip().upper()
+    if not valid_order_id(order_id):
+        return "Invalid order ID format. Use format JM-88210."
     resp = orders_table().get_item(Key={"order_id": order_id})
     row = resp.get("Item")
     if not row:
@@ -43,6 +56,12 @@ def get_order_status(order_id: str) -> str:
 @tool
 def reschedule_delivery(order_id: str, new_date: str) -> str:
     """Reschedule delivery. Use only after checking order and policy. Input: order_id, new_date"""
+    order_id = str(order_id).strip().upper()
+    new_date = str(new_date).strip().capitalize()
+    if not valid_order_id(order_id):
+        return "Invalid order ID format. Use format JM-88210."
+    if new_date.lower() not in ALLOWED_DATES:
+        return "Invalid delivery date. Use a weekday name or tomorrow."
     table = orders_table()
     row = table.get_item(Key={"order_id": order_id}).get("Item")
     if not row:
@@ -119,21 +138,35 @@ def lambda_handler(event, context):
     # API Gateway HTTP API format, also supports direct test event {"message": "..."}
     body = event.get("body") if isinstance(event, dict) else None
     if isinstance(body, str):
-        data = json.loads(body) if body else {}
+        try:
+            data = json.loads(body) if body else {}
+        except Exception:
+            return response(400, {"reply": "Invalid request format."})
     elif isinstance(body, dict):
         data = body
     else:
         data = event if isinstance(event, dict) else {}
     message = data.get("message", "")
     history = data.get("history", [])
-    if not message:
-        return {"statusCode": 200, "headers": {"Content-Type": "application/json", "Access-Control-Allow-Origin": "*"}, "body": json.dumps({"status": "ok"})}
+    if not isinstance(message, str) or not message.strip():
+        return response(400, {"reply": "Please type a message about your Jumia order."})
+    message = message.strip()
+    if len(message) > MAX_MESSAGE_LENGTH:
+        return response(400, {"reply": "Message too long. Please keep it under 500 characters."})
+    if any(phrase in message.lower() for phrase in BLOCKED_PHRASES):
+        return response(400, {"reply": "I can only help with Jumia order status, delivery rescheduling, and delivery policy."})
+    if not isinstance(history, list):
+        history = []
+    clean_history = []
+    for item in history[-10:]:
+        if isinstance(item, dict) and item.get("role") in ("user", "assistant") and isinstance(item.get("content"), str):
+            clean_history.append({"role": item["role"], "content": item["content"][:MAX_MESSAGE_LENGTH]})
     messages = [{"role": "system", "content": SYSTEM_PROMPT}]
-    messages.extend(history[-20:])
+    messages.extend(clean_history)
     messages.append({"role": "user", "content": message})
     try:
         result = get_agent().invoke({"messages": messages})
         reply = clean_reply(result["messages"][-1].content)
-    except Exception as e:
-        reply = f"Sorry, API error: {e}"
-    return {"statusCode": 200, "headers": {"Content-Type": "application/json", "Access-Control-Allow-Origin": "*"}, "body": json.dumps({"reply": reply})}
+    except Exception:
+        reply = "Sorry, something went wrong. Please try again."
+    return response(200, {"reply": reply})
