@@ -18,7 +18,7 @@ A customer asks about an order in plain English. The agent checks the real order
 - Phase 2 - DONE: MCP Server + real database (SQLite) + real memory (SQLite)
 - Phase 3 - DONE (local) / Bedrock pending AWS account hold: Local RAG proven, Bedrock Knowledge Base + S3 Vectors Terraform applied, ingestion blocked by AWS Bedrock Runtime account restriction, support case submitted
 - - - Phase 4 - DONE: Production deploy live eu-west-1 (S3 frontend + API Gateway + Lambda + DynamoDB + SSM) + Guardrails (validation, CORS, throttling)
-- Phase 5: Evals + cost + security review
+- Phase 5 - DONE: Evals 8/8 passed + cost and security review in docs/cost-security-review.md
 - Phase 6: PDF + final cleanup
 
 ## Run it in 5 minutes
@@ -242,3 +242,6 @@ terraform fmt
 terraform plan
 terraform apply
 ```
+## Phase 5 - Evals, cost, security
+Run python evals/run_evals.py, result 8/8 passed.
+Full cost and security review: docs/cost-security-review.md
